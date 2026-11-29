@@ -113,7 +113,7 @@ cd ..\..\frontend; npm test
 
 | 编号 | 待办 | 阻塞 | 时限/条件 |
 |---|---|---|---|
-| C-02 | 补验 ROS 2/Gazebo 链路（`ros2-gazebo` plant 与在线闭环），产出对照 Run | 本机无 ROS 2 环境 | 有环境后补验 |
+| C-02 | 补验 ROS 2/Gazebo 链路（`ros2-gazebo` plant 与在线闭环），产出对照 Run | 单场景已在 Docker Desktop 跑通（2026-11-28），冻结判据配对对照未完成 | 判据配对完成后收口 |
 | C-16 | 演示录屏（5 幕分镜见 `v2-delivery-outline.md`） | 需人工录制 | 12/07–12/09 |
 | C-17 | 报告/PPT 定稿（填入结果数字） | 等 B 的 24 场景汇总 | 12/04 数据到位后 |
 

@@ -135,9 +135,9 @@ v2 无 FAILED，3 例为搜索未找到恢复方案后触发安全停止，全�
 
 ## 9. 边界与风险
 
-1. **ROS 2/Gazebo 未验证**：本机无 ROS 2 环境，在线闭环控制与 `plant=ros2-gazebo` 未演示，按 `docs/v2-ros2-fallback.md` 降级为 Python plant。该降级不影响契约字段与判据，但物理链路结论缺失。
+1. **ROS 2 物理未定量验证**：2026-11-28 已在 Docker Desktop 用 `sim_end`（ROS 2 轻量 plant，非 Gazebo 物理）跑通端↔边单场景，Run `becf86faf85f4213afee3ce480c16f59` 产出 `plant=ros2-gazebo`（契约 2.0.0 的通道标签，不代表 Gazebo 物理）；但未按冻结判据完成配对对照，`recovery_time_s`/`stop_time_s` 未填，不与 72 次 Python plant 结果合并统计。详见 `docs/v2-ros2-fallback.md`。
 2. **非盲测**：验证集目标在先前数据可见后制定，结果作为版本回归基准，不构成性能估计或外推。
-3. **实时 Run 为部分记录**：只带启动快照与状态变更，不写 trace 文件（`live://` 占位），完成态判据不适用。
+3. **实时 Run 为部分记录**：只带启动快照与状态变更，不写 trace 文件（`live://` 占位），完成态判据不适用；11-28 起额外上报 `fault.detected_at_s`/`detection_latency_ms`、`task.final_ee_error_m` 与峰值速度/力矩，仍不是完成态 Run。
 4. **轨迹缺帧 ≠ 网络丢包**：详见 §6.4 口径边界；真实 MQTT 丢包/重传需应用层序号或 broker/订阅端抓包。
 5. **seed/onset 混淆**：种子方差与注入时刻方差不可分离（`docs/v2-strategy-comparison.md` §0），已提请 B 确认是否有意为之。
 6. **原始轨迹不入库**：大体积 CSV 仅本地保存并 gitignore，入库的是规范化 Run/事件与遥测。

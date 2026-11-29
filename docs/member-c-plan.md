@@ -15,16 +15,16 @@
 
 不含：算法实现（B）、仿真场景设计（A）、评价协议本身（B）。
 
-## 2. 现状快照（2026-11-26）
+## 2. 现状快照（2026-11-29）
 
 | 维度 | 现状 |
 |---|---|
-| 代码 | `develop-C`，**领先 `origin/develop-C` 18 个提交，未推送**；工作区干净 |
-| 链路 | Docker 四容器健康；MQTT mTLS 正常；边端→云→页面全链路可复现 |
-| 云端数据 | Run 78 条：validation 72（off/v1/v2 各 24）+ online 6；状态 RECOVERED 51、FAILED 18、SAFE_STOPPED 3、INCOMPLETE 5、IN_PROGRESS 1（残留）；validation 事件 76 条 |
-| 测试 | 契约 11 例、后端 6 例、e2e 2 例、前端 6 例；`py -m pytest test -q` 全量 145 passed |
+| 代码 | `develop-C`，已合并 `origin/develop`（`7a801ae`）对齐基线；PR #2 已合并 |
+| 链路 | 2026-11-28 已在 Docker Desktop 跑通 ROS 2 轻量端↔边单场景；11-29 本机 Docker 未运行，四容器健康状态未复核 |
+| 云端数据 | Run 78 条：validation 72（off/v1/v2 各 24）+ online 6；状态 RECOVERED 51、FAILED 18、SAFE_STOPPED 3、INCOMPLETE 5、IN_PROGRESS 1（残留）；validation 事件 76 条（11-29 未复核，DB 不可用） |
+| 测试 | 边端全量 164 例（含 2 条 broker e2e）本地通过；后端 8 例、前端 11 例 CI 绿 |
 | 文档 | 契约、汇总、走查、交付骨架、数据请求单、学习计划均已入库 |
-| 阻塞 | ROS 2 无环境；B 的 24 场景汇总未到 |
+| 阻塞 | ROS 2 冻结判据配对对照未完成；B 未回复 seed/onset 混淆确认 |
 
 ## 3. 交付目标（对应验收标准）
 
@@ -43,7 +43,7 @@
 
 | 编号 | 任务 | 输入 | 输出 | 验收 | 优先级 |
 |---|---|---|---|---|---|
-| C-02 | 补验 ROS 2/Gazebo 链路 | 有 ROS 2 的机器 | 对照 Run + 结论 | 能产出 `plant=ros2-gazebo` 的 Run 或书面「未验证」 | 低（阻塞） |
+| C-02 | 补验 ROS 2/Gazebo 链路 | 有 ROS 2 的机器 | 对照 Run + 结论 | 单场景 Run 已产出（2026-11-28）；冻结判据配对对照未完成 | 中（部分完成） |
 | C-16 | 演示录屏 | 分镜（`v2-delivery-outline.md`） | 3–5 分钟视频 | 覆盖故障→决策→页面→导出 | 中 |
 | C-17 | 报告/PPT 定稿 | B 的 24 场景汇总（已到位） | 报告与 PPT | 每个数字回指 `run_id` | 高（报告已定稿；PPT 待生成） |
 
@@ -51,7 +51,7 @@
 
 | 编号 | 问题 | 当前证据 | 动作 | 验收 |
 |---|---|---|---|---|
-| G-1 | ✅ 已完成：PR #2 已开（见 4.4） | `origin/develop-C = 6de3722`，已合并 `origin/develop` 对齐基线 | 开 PR 并跟进 CI | PR #2 含全部提交 |
+| G-1 | ✅ 已完成：PR #2 已合并 | `origin/develop-C` 已含全部提交；PR #2 merged=true | 跟进合并后基线同步 | PR #2 已并入 `develop` |
 | G-2 | ✅ 已补齐：72 条 validation Run 入库 | 见 4.4 | — | 72 条全部可查 |
 | G-3 | ✅ 已完成三方核对 | 见 4.4 | — | 72/72 一致 |
 | G-4 | ✅ 已完成：曲线取数口径写入契约 §8.1 | 见 4.4 | — | `docs/v2-experiment-contract.md` §8.1 |
@@ -61,6 +61,8 @@
 | G-8 | ✅ 已修复：末尾补换行 | 见 4.4 | — | diff 干净 |
 | G-9 | ✅ 已完成：新增 split 过滤区分正式/演示 | 见 4.4 | — | 页面可按 split 筛选 |
 | G-10 | ✅ 已完成：GitHub Actions 三端 CI | `.github/workflows/ci.yml`（见 4.4） | push / PR 自动运行 | backend / edge / frontend 三 job 全绿 |
+| G-11 | ✅ 已完成：CI 纳入 MQTT e2e | 见 4.4 | 新增 `amqtt` 测试依赖，CI 先起本地 broker 再跑全量 pytest | CI 全量 164 例通过 |
+| G-12 | ✅ 已完成：实时 Run 峰值指标 | 见 4.4 | 处理管线累计峰值速度/力矩/故障关节峰值，退出快照上报 | 实时 Run 快照含真实峰值与目标 |
 
 优先级：**P0 = G-1、G-2、G-3**；P1 = G-4、G-5、C-17 准备；P2 = G-6、G-7、G-8、G-9、C-16、C-02。
 
@@ -84,8 +86,10 @@ C-01 Docker 链路、C-03 MQTT、C-04 `run_id` 贯通、C-05 事件贯通、C-06
 | G-9 | ✅ 完成 | 列表接口与页面新增 `split` 过滤（对 `split_name` 大小写不敏感精确匹配）。实测：无过滤 78、`validation` 72、`online` 6、`ONLINE`/`Validation` 大小写等价、`unknown` 0、`split=validation&status=FAILED`=18。正式（72）与演示（6）可区分，未删数据 |
 | G-7 | ✅ 完成 | 新增 `Experiments.spec.js` 组件测试（@vue/test-utils + jsdom，stub reka-ui Dialog/Select、mock api/router/toast）：详情并发拉取运行/事件/曲线、元数据渲染、事件按仿真时间升序；导出 JSON/CSV 的文件名与下载触发。前端 11 例全过（API 7 + 组件 4） |
 | G-10 | ✅ 完成 | 新增 `.github/workflows/ci.yml`：backend（JDK 21 + `mvn -B test`）、edge（Python 3.12 + pytest，排除依赖真实 broker 的 `test_status_e2e` / `test_graceful_exit_e2e`）、frontend（Node 22 + `npm ci` + `vitest run`）三 job 并行，push `develop`/`develop-C` 与对 `develop` 的 PR 触发。首轮 CI：后端/边端通过，前端在 Node 20 失败（jsdom 31 要求 node `^22.14.0 || >=24`，undici 在 Node 20 下崩）；改用 Node 22 后 Docker 复现前端 11 passed。本地复跑：后端 8/8、边端 162 passed + 26 subtests；YAML 解析校验通过 |
+| G-11 | ✅ 完成 | `requirements-dev.txt` 增加 `amqtt>=0.11`；CI 边端 job 先 `python -B test/start_mqtt_broker.py` 起本地 broker 再跑全量 pytest，不再排除两条 e2e。本地实测：起 amqtt 0.12.1 后 164 例（162 + 2 e2e）全过 |
+| G-12 | ✅ 完成 | 实时 Run 处理管线累计 `max_joint_speed_rad_s`/`max_joint_torque_nm`，确认卡滞故障后累计 `task.peak_fault_joint_torque_nm`；`scenario.task_goal_rad` 改为实际任务目标（无目标时回退全 0）。补齐 `note_fault_timing` 对空值关节的容错。契约 2.0.0 不变（上述字段 schema 允许 number/null） |
 
-剩余：C-17（报告已定稿，PPT 待生成）；外部：B 确认 seed/onset 混淆、C-02（ROS 2）、C-16（录屏）、G-1 CI/审阅跟进（PR #2 待合并）。
+剩余：C-17（报告已定稿，PPT 待生成）；外部：C-02 冻结判据配对对照、C-16 录屏、B 确认 seed/onset 混淆。PR #2 已合并，`develop-C` 已对齐 `origin/develop` 基线。
 
 ## 5. 阶段路线
 
@@ -116,8 +120,8 @@ C-01 Docker 链路、C-03 MQTT、C-04 `run_id` 贯通、C-05 事件贯通、C-06
 - [ ] 曲线点数与时间窗口径写入契约
 - [ ] 报告与 PPT 中每个数字可回指 `run_id`
 - [ ] 演示录屏 3–5 分钟，含故障、决策、导出
-- [ ] ROS 2 有环境则补验，无则维持「未验证」表述
-- [ ] 测试全绿：pytest 全量、`npm test`、后端单测
+- [ ] ROS 2 补验：单场景已在 Docker Desktop 跑通，冻结判据配对对照待做，报告 §9 已按「部分验证」表述
+- [ ] 测试全绿：pytest 全量（含 2 条 broker e2e）、`npm test`、后端单测
 
 ## 8. 检查点
 
