@@ -1,0 +1,61 @@
+# Docker Desktop（Windows）适配版：不装 WSL2 / Ubuntu 也能验证 ROS 2 端↔边链路
+#
+# 与原 docker-compose.yml 的差异：
+#   1. 自定义 bridge 网络 rosnet 替代 network_mode: host（Desktop 不支持 host 网络语义）
+#   2. 内置 mosquitto 明文 broker（仅容器网络内 1883，不映射到主机），边端有 broker 可连
+#   3. 保留 ipc: host，两端共享 /dev/shm，FastDDS SHM 传输可用
+#   4. SIM_FAULT_JOINT_LOCK_AFTER_FIRST_COMMAND=false：不等指令，1s 直接注入 J2 卡滞，
+#      便于直接观测「故障注入 → 边端检出 → 决策」
+#
+# 用法（在 sim/gazebo_arm 目录）：
+#   docker compose -f docker-compose.desktop.yml up --build -d
+#   docker logs -f edge_node
+# 停止：
+#   docker compose -f docker-compose.desktop.yml down
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: ros2-mosquitto
+    networks: [rosnet]
+    command: sh -c 'printf "listener 1883\nallow_anonymous true\n" > /mosquitto/config/local.conf && mosquitto -c /mosquitto/config/local.conf'
+    logging: { driver: json-file, options: { max-size: "5m", max-file: "2" } }
+
+  sim_end:                         # 「端」：轻量实时仿真端（ROS 2 Humble）
+    build: .
+    image: gazebo_arm:latest
+    container_name: sim_end
+    networks: [rosnet]
+    ipc: host                      # 与边端共享 /dev/shm，FastDDS SHM 传输需要
+    environment:
+      EDGE_SIMULATION_ID: "SIM-001"
+      ROS_DOMAIN_ID: "0"
+      SIM_FAULT_JOINT_LOCK: "${SIM_FAULT_JOINT_LOCK:-true}"
+      SIM_FAULT_JOINT_LOCK_INDEX: "${SIM_FAULT_JOINT_LOCK_INDEX:-2}"
+      SIM_FAULT_JOINT_LOCK_ONSET_S: "${SIM_FAULT_JOINT_LOCK_ONSET_S:-1.0}"
+      SIM_FAULT_JOINT_LOCK_AFTER_FIRST_COMMAND: "${SIM_FAULT_JOINT_LOCK_AFTER_FIRST_COMMAND:-false}"
+      SIM_FAULT_JOINT_LOCK_REACTION_TORQUE: "${SIM_FAULT_JOINT_LOCK_REACTION_TORQUE:-12.5}"
+      SIM_INITIAL_JOINT_POSITIONS: "${SIM_INITIAL_JOINT_POSITIONS:-0.0,0.35,-0.72,0.2,0.0,0.0}"
+    restart: unless-stopped
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+
+  edge_node:                       # 「边」：ROS 2 边端（rclpy 可用即自动进 ROS 2 模式）
+    build: ../../edge/edge_node
+    image: edge_node:latest
+    container_name: edge_node
+    networks: [rosnet]
+    ipc: host
+    depends_on: [sim_end, mosquitto]
+    environment:
+      EDGE_SIMULATION_ID: "SIM-001"
+      EDGE_ROBOT_ID: "ROBOT-001"
+      MQTT_BROKER_URL: "tcp://mosquitto:1883"   # 内置 broker；要上云再改云端地址+证书
+      CONTROL_MODE: "${CONTROL_MODE:-pass_through}"
+      FAULT_DETECTION_ENABLED: "true"
+      TASK_RECOVERY_ENABLED: "${TASK_RECOVERY_ENABLED:-true}"
+      ROS_DOMAIN_ID: "0"
+    restart: unless-stopped
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+
+networks:
+  rosnet:
+    driver: bridge

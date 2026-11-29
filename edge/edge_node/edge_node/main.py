@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import signal
 import threading
 import time
@@ -21,8 +22,15 @@ from edge_node.config.config_manager import ConfigManager
 from edge_node.control.adaptive_nn_controller import AdaptiveNNController
 from edge_node.control.controller import PassThroughController
 from edge_node.fault.detector import CompositeFaultDetector, NoOpFaultDetector
+from edge_node.fault.kinematics import compute_pose
 from edge_node.fault.tolerant import FaultTolerantController
-from edge_node.model.messages import FAULT_SEVERITY_CRITICAL, Heartbeat, RobotCommand, RobotState
+from edge_node.model.messages import (
+    FAULT_JOINT_LOCKED,
+    FAULT_SEVERITY_CRITICAL,
+    Heartbeat,
+    RobotCommand,
+    RobotState,
+)
 from edge_node.mqtt.mqtt_client import MqttClient
 from edge_node.processor.signal_filter import RobotSignalFilter
 from edge_node.processor.state_processor import StateProcessor
@@ -48,9 +56,18 @@ def main(args=None):
     # ---- 实时实验 Run 上下文（契约 2.0.0 的部分 Run）----
     experiment_run_id = cfg.experiment_run_id or uuid.uuid4().hex
     experiment_started_ms = int(time.time() * 1000)
-    experiment_state = {'run_sent': False, 'last_fault': None, 'last_decision': None}
+    experiment_state = {
+        'run_sent': False,
+        'last_fault': None,
+        'last_decision': None,
+        # 实时 Run 定量字段：首帧卡滞特征时刻、确认时刻、收尾末端误差
+        'fault_info': None,
+        'first_anomaly_ms': {},
+        'final_ee_error_m': None,
+    }
 
     def build_live_run(status: str = 'IN_PROGRESS') -> dict:
+        fault_info = experiment_state['fault_info'] or {}
         return {
             'contract_version': '2.0.0',
             'run_id': experiment_run_id,
@@ -71,13 +88,13 @@ def main(args=None):
                 'description': '实时边端运行（部分记录，结束后状态为 INCOMPLETE）',
             },
             'fault': {
-                'type': None,
-                'joint_index': None,
-                'joint_name': None,
-                'injected_at_s': None,
-                'detected_at_s': None,
-                'detection_latency_ms': None,
-                'confirmed': False,
+                'type': fault_info.get('type'),
+                'joint_index': fault_info.get('joint_index'),
+                'joint_name': fault_info.get('joint_name'),
+                'injected_at_s': fault_info.get('injected_at_s'),
+                'detected_at_s': fault_info.get('detected_at_s'),
+                'detection_latency_ms': fault_info.get('latency_ms'),
+                'confirmed': bool(fault_info),
             },
             'reachability': {
                 'status': 'NOT_ASSESSED',
@@ -88,7 +105,7 @@ def main(args=None):
             'decision': {'action': None, 'reason': None, 'at_s': None},
             'task': {
                 'status': status,
-                'final_ee_error_m': None,
+                'final_ee_error_m': experiment_state['final_ee_error_m'],
                 'recovery_time_s': None,
                 'stop_time_s': None,
                 'peak_fault_joint_torque_nm': None,
@@ -224,6 +241,31 @@ def main(args=None):
         )
 
     # ---- 状态处理管线（ROS 2 joint_states 与 MQTT sim_state 共用）----
+    # 实时 Run 的检测延迟：以首帧出现「该关节卡滞特征」（速度≈0 且力矩达阈值）
+    # 作为可观测的注入时刻，确认时刻与首帧之差即确认延迟；仅记录首个确认的卡滞故障。
+    lock_torque_threshold = getattr(fault_detector, 'lock_torque_threshold', 10.0)
+
+    def note_fault_timing(fault, velocity, effort) -> None:
+        now_ms = int(time.time() * 1000) - experiment_started_ms
+        if velocity is not None and effort is not None:
+            for joint, (qd, tau) in enumerate(zip(velocity, effort)):
+                if abs(float(qd)) <= 1e-3 and abs(float(tau)) >= lock_torque_threshold:
+                    experiment_state['first_anomaly_ms'].setdefault(joint, now_ms)
+        if (
+            fault is not None
+            and fault.fault_type == FAULT_JOINT_LOCKED
+            and experiment_state['fault_info'] is None
+        ):
+            onset_ms = experiment_state['first_anomaly_ms'].get(fault.joint_index, now_ms)
+            experiment_state['fault_info'] = {
+                'type': fault.fault_type,
+                'joint_index': fault.joint_index,
+                'joint_name': f'J{fault.joint_index}',
+                'injected_at_s': round(onset_ms / 1000.0, 3),
+                'detected_at_s': round(now_ms / 1000.0, 3),
+                'latency_ms': round(now_ms - onset_ms, 1),
+            }
+
     def handle_joint_state(position, velocity, effort, stamp_ns=None):
         try:
             # 信号预处理：离群点剔除 + 中值 + EMA（ROS 2 与 MQTT sim_state 共用此入口）
@@ -242,6 +284,7 @@ def main(args=None):
             )
             # 故障检测：严重度为 CRITICAL 的故障强制状态置 ERROR
             fault = fault_detector.detect_event(state)
+            note_fault_timing(fault, velocity, effort)
             if ftc is not None:
                 ftc.update_fault(fault)
             if fault is not None:
@@ -454,7 +497,10 @@ def main(args=None):
             'timestamp': stamp_ms,
             'sim_time_s': sim_s,
             'fault_type': 'JOINT_LOCKED',
-            'joint_index': next(iter(ftc.active_faults), None),
+            # active_faults 含全部关节键，必须过滤出真正有故障的关节（否则恒为 0）
+            'joint_index': next(
+                (joint for joint, faults in ftc.active_faults.items() if faults), None
+            ),
             'action': decision.action,
             'reason': decision.reason,
             'reachability_status': reachability,
@@ -592,6 +638,21 @@ def main(args=None):
         safe_thread = threading.Thread(target=safe_command_loop, daemon=True)
         safe_thread.start()
 
+    # ---- 收尾末端误差：末帧关节位姿与最近任务目标的末端位置差（米）----
+    def compute_final_ee_error() -> Optional[float]:
+        with state_lock:
+            state: Optional[RobotState] = latest_state['value']
+            goal = active_target['value']
+        if state is None or goal is None:
+            return None
+        try:
+            pose_now = compute_pose(state.joint_position)
+            pose_goal = compute_pose(list(goal))
+            return round(math.dist(pose_now[:3], pose_goal[:3]), 4)
+        except Exception as e:
+            logger.warning("计算末端误差失败: %s", e)
+            return None
+
     # ---- 主循环 ----
     try:
         if ros2_available and node is not None:
@@ -606,6 +667,7 @@ def main(args=None):
         try:
             if mqtt_client.is_connected:
                 ensure_experiment_run()
+                experiment_state['final_ee_error_m'] = compute_final_ee_error()
                 mqtt_client.publish_experiment_run(build_live_run('INCOMPLETE'))
         except Exception as e:
             logger.warning("收尾实验 Run 状态失败: %s", e)
