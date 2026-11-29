@@ -64,6 +64,10 @@ def main(args=None):
         'fault_info': None,
         'first_anomaly_ms': {},
         'final_ee_error_m': None,
+        # 实时 Run 的全程峰值（随处理管线累计，退出时随 INCOMPLETE 快照上报）
+        'max_joint_speed': 0.0,
+        'max_joint_torque': 0.0,
+        'peak_fault_joint_torque': 0.0,
     }
 
     def build_live_run(status: str = 'IN_PROGRESS') -> dict:
@@ -84,7 +88,10 @@ def main(args=None):
                 'scenario_id': cfg.experiment_scenario_id,
                 'split': cfg.experiment_split,
                 'seed': cfg.experiment_seed,
-                'task_goal_rad': [0.0] * cfg.joint_count,
+                'task_goal_rad': (
+                    list(active_target['value']) if active_target['value']
+                    else [0.0] * cfg.joint_count
+                ),
                 'description': '实时边端运行（部分记录，结束后状态为 INCOMPLETE）',
             },
             'fault': {
@@ -108,9 +115,12 @@ def main(args=None):
                 'final_ee_error_m': experiment_state['final_ee_error_m'],
                 'recovery_time_s': None,
                 'stop_time_s': None,
-                'peak_fault_joint_torque_nm': None,
-                'max_joint_speed_rad_s': 0.0,
-                'max_joint_torque_nm': 0.0,
+                'peak_fault_joint_torque_nm': (
+                    round(experiment_state['peak_fault_joint_torque'], 4)
+                    if experiment_state['fault_info'] else None
+                ),
+                'max_joint_speed_rad_s': round(experiment_state['max_joint_speed'], 4),
+                'max_joint_torque_nm': round(experiment_state['max_joint_torque'], 4),
             },
             'trace': {
                 'path': f'live://{experiment_run_id}',
@@ -249,6 +259,8 @@ def main(args=None):
         now_ms = int(time.time() * 1000) - experiment_started_ms
         if velocity is not None and effort is not None:
             for joint, (qd, tau) in enumerate(zip(velocity, effort)):
+                if qd is None or tau is None:
+                    continue
                 if abs(float(qd)) <= 1e-3 and abs(float(tau)) >= lock_torque_threshold:
                     experiment_state['first_anomaly_ms'].setdefault(joint, now_ms)
         if (
@@ -265,6 +277,23 @@ def main(args=None):
                 'detected_at_s': round(now_ms / 1000.0, 3),
                 'latency_ms': round(now_ms - onset_ms, 1),
             }
+
+    def update_peak_metrics(velocity, effort) -> None:
+        """累计实时 Run 的全程峰值速度/力矩，以及确认故障后的故障关节峰值力矩。"""
+        if velocity:
+            speeds = [abs(float(v)) for v in velocity if v is not None]
+            if speeds:
+                experiment_state['max_joint_speed'] = max(
+                    experiment_state['max_joint_speed'], max(speeds))
+        if effort:
+            torques = [abs(float(t)) for t in effort if t is not None]
+            if torques:
+                experiment_state['max_joint_torque'] = max(
+                    experiment_state['max_joint_torque'], max(torques))
+            joint = (experiment_state['fault_info'] or {}).get('joint_index')
+            if joint is not None and joint < len(effort) and effort[joint] is not None:
+                experiment_state['peak_fault_joint_torque'] = max(
+                    experiment_state['peak_fault_joint_torque'], abs(float(effort[joint])))
 
     def handle_joint_state(position, velocity, effort, stamp_ns=None):
         try:
@@ -285,6 +314,7 @@ def main(args=None):
             # 故障检测：严重度为 CRITICAL 的故障强制状态置 ERROR
             fault = fault_detector.detect_event(state)
             note_fault_timing(fault, velocity, effort)
+            update_peak_metrics(velocity, effort)
             if ftc is not None:
                 ftc.update_fault(fault)
             if fault is not None:

@@ -48,12 +48,15 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
-      - name: pytest（排除依赖真实 MQTT broker 的 e2e）
+      - name: pytest（含本地 broker 上的两条 e2e）
         working-directory: edge/edge_node
         run: |
-          python -m pytest test -q \
-            --ignore=test/test_status_e2e.py \
-            --ignore=test/test_graceful_exit_e2e.py
+          python -B test/start_mqtt_broker.py > broker.log 2>&1 &
+          for i in $(seq 1 30); do
+            if python -c "import socket; socket.create_connection(('127.0.0.1', 1883), 1).close()"; then break; fi
+            sleep 1
+          done
+          python -m pytest test -q
 
   frontend:
     name: 前端（Vitest / Node 22）
