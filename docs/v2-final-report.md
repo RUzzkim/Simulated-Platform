@@ -4,7 +4,7 @@
 - 责任方：成员 C（端边云集成与可追溯性）；算法与仿真由成员 B 提供
 - 契约版本：`2.0.0`（完成态冻结）
 - 分支：`develop-C`
-- 适用范围声明：全部结论来自 **Python plant 确定性仿真**（`plant=python-6r`，控制周期 10 ms，合成卡滞力矩读数 12.5 N·m），**非工业现场实测、非 ROS 2/Gazebo 物理链路**，不可外推为盲测性能估计。
+- 适用范围声明：实验采用通用标准 DH Python plant（`plant=python-6r`，控制周期 10 ms，标称合成卡滞力矩读数 12.5 N·m）。主结果来自确定性的 frozen-r1 仿真，§7 和 §9 另引 r2 含噪仿真。结论限于所列仿真条件和已知验证场景。
 
 ## 1. 背景与目标
 
@@ -55,11 +55,11 @@ MQTT(mTLS 8884) --> 云端(Spring Boot) --> MySQL --> REST --> Vue 页面
 
 方法表述依据：`docs/member-b-task-recovery.md` §方法和判据；`docs/v2-strategy-comparison.md`。
 
-## 5. 实验设置
+## 5. 实验设置（frozen-r1）
 
 - 场景：4 故障关节（J0–J3）× 3 注入时刻（0.40 / 0.80 / 1.20 s）× 2 点到点任务（T1/T2）= **24 场景**。
 - 策略配对：每场景各跑 off / v1 / v2 一次，共 **72 次运行**。
-- 场景种子：300 / 301 / 302（与注入时刻一一对应，**seed 与 onset 完全混淆**，方差不可分离；见 `docs/v2-strategy-comparison.md` §0）。
+- `seed` 字段的 300 / 301 / 302 是确定性的注入档位编号，与 `fault_onset_s` 一一对应且共线（见 `docs/v2-strategy-comparison.md` §0）。
 - 仿真：8 s / 次，步长 0.01 s（100 Hz），确定性模型，无随机数。
 - 合成卡滞力矩读数：12.5 N·m（高于检测阈值 10 N·m，低于评分上限 15 N·m）。
 - 数据来源：B 的冻结验证集 `docs/member-b-validation-frozen-r1.json`（72 runs，含逐次 `run_id`、`trace`、源码 SHA-256）；C 侧复现 `edge/edge_node/test/experiments/data/official-validation-r1/summary.json`。
@@ -112,18 +112,31 @@ MQTT(mTLS 8884) --> 云端(Spring Boot) --> MySQL --> REST --> Vue 页面
 来源：`docs/v2-system-metrics.md`（脚本 `edge/edge_node/test/experiments/analyze_metrics.py`）。
 口径边界：周期来自仿真时间 `t_s`，**不是墙钟调度周期**；缺帧按 `step` 核查轨迹连续性，**不等同于 MQTT 网络丢包**（当前契约无应用层 `seq`，真实丢包需另加序号或抓包）。
 
-## 7. 失败案例（v2，3 例 STOP）
+## 7. J0 卡滞时的安全停止
 
-v2 无 FAILED，3 例为搜索未找到恢复方案后触发安全停止，全部集中在 J0（基座回转）卡滞的 T2 任务：
+### 7.1 frozen-r1 确定性仿真
 
-| run_id | 场景 | 注入时刻 | 决策 | stop_time_s |
+frozen-r1 的 v2 无 FAILED。J0（基座回转）卡滞的三个 T2 工况均在数值搜索未找到满足规划判据的恢复方案后安全停止。
+
+| run_id | 场景 | 注入时刻 | 决策 / 原因 | stop_time_s |
 |---|---|---:|---|---:|
-| `8dd01c26…` | VALIDATION-LOCK-J0#s1T2 | 0.4 s | STOP | 0.19 |
-| `7090fd83…` | VALIDATION-LOCK-J0#s2T2 | 0.8 s | STOP | 0.22 |
-| `1ab28897…` | VALIDATION-LOCK-J0#s3T2 | 1.2 s | STOP | 0.04 |
+| `8dd01c261fa5467b9edf997edf789f1d` | VALIDATION-LOCK-J0#s1T2 | 0.4 s | `STOP` / `NO_FEASIBLE_PLAN` | 0.19 |
+| `7090fd83e20148ec9b50a96a79fb2d4a` | VALIDATION-LOCK-J0#s2T2 | 0.8 s | `STOP` / `NO_FEASIBLE_PLAN` | 0.22 |
+| `1ab28897e3f44df5a6766640af521165` | VALIDATION-LOCK-J0#s3T2 | 1.2 s | `STOP` / `NO_FEASIBLE_PLAN` | 0.04 |
 
-来源：`docs/member-b-validation-frozen-r1.json` `runs[]`（`strategy=v2` 且 `safe_stopped=true`）。
-说明：`NO_FEASIBLE_PLAN` 仅表示当前数值搜索范围与判据下未找到解，**不构成目标不可达的数学证明**；停止分支由搜索失败触发，应表述为“未找到恢复方案后安全停止”（见 `docs/member-b-failure-analysis.md` §限制）。
+逐次结果见 `docs/member-b-validation-frozen-r1.json` 的 `runs[]`（`strategy=v2` 且 `safe_stopped=true`）。数值搜索停止的解释见 `docs/member-b-failure-analysis.md` §限制。
+
+### 7.2 r2 含噪仿真的 J0 T2 几何判据
+
+r2 在通用标准 DH Python plant 上使用更新后的规划器。目标点到锁定 J0 径向平面的切向距离减去第 6 轴 100 mm 腕部偏距，得到末端位置误差的下界。三个 T2 工况的下界均严格超过 **50 mm** 恢复评分阈值，规划器在进入数值搜索前作出 STOP 决策。
+
+| r2 场景 | 位置误差下界 | 决策 / 原因 | 安全停稳 |
+|---|---:|---|---:|
+| `VALIDATION-LOCK-J0#s1T2#TQ12.5` | 243.766 mm | `STOP` / `GEOMETRICALLY_UNREACHABLE` | 3/3 |
+| `VALIDATION-LOCK-J0#s2T2#TQ12.5` | 158.250 mm | `STOP` / `GEOMETRICALLY_UNREACHABLE` | 3/3 |
+| `VALIDATION-LOCK-J0#s3T2#TQ12.5` | 51.001 mm | `STOP` / `GEOMETRICALLY_UNREACHABLE` | 3/3 |
+
+`s3T2` 的下界仅高于评分阈值 **1.001 mm**，对模型尺寸误差敏感。几何复核见 `docs/member-b-all-joints-repeat-validation-r2.md` §J0 锁定角下的几何复核，逐项数据见 `docs/experiments/member-b-all-joints-noise-geometry-guard-r2/manifest.json` 的 `j0_locked_geometry`。
 
 ## 8. 可追溯性
 
@@ -139,7 +152,7 @@ v2 无 FAILED，3 例为搜索未找到恢复方案后触发安全停止，全�
 2. **非盲测**：验证集目标在先前数据可见后制定，结果作为版本回归基准，不构成性能估计或外推。
 3. **实时 Run 为部分记录**：只带启动快照与状态变更，不写 trace 文件（`live://` 占位），完成态判据不适用。
 4. **轨迹缺帧 ≠ 网络丢包**：详见 §6.4 口径边界；真实 MQTT 丢包/重传需应用层序号或 broker/订阅端抓包。
-5. **seed/onset 混淆**：种子方差与注入时刻方差不可分离（`docs/v2-strategy-comparison.md` §0），已提请 B 确认是否有意为之。
+5. **场景编号与传感器噪声**。frozen-r1 的 `seed`（300/301/302）与注入时刻共线。r2 给每个注入场景额外交叉三个独立的传感器力矩噪声种子 `noise_seed`（42、43、44，`σ = 1.5 N·m`），共 216 次故障运行和 216 次配对无故障对照。r2 的 v2 恢复 63/72、安全停稳 9/72，v1 和 v2 在各自 72 次配对无故障对照中均为 0/72 误报。详见 `docs/member-b-all-joints-repeat-validation-r2.md`。
 6. **原始轨迹不入库**：大体积 CSV 仅本地保存并 gitignore，入库的是规范化 Run/事件与遥测。
 
 ## 10. 复现步骤
@@ -149,25 +162,25 @@ v2 无 FAILED，3 例为搜索未找到恢复方案后触发安全停止，全�
 cd deploy
 docker compose -f docker-compose.local.yml up -d
 
-# 2. 复算三策略对照（输出 docs/v2-strategy-comparison.md）
+# 2. 用 C 侧归档汇总复算三策略对照
 cd ..
 py -3 edge/edge_node/test/experiments/analyze_strategies.py `
-  --summary edge/edge_node/test/experiments/data/official-validation-r1/summary.json `
-  --out docs/v2-strategy-comparison.md
+  --summary edge/edge_node/test/experiments/data/official-validation-r1/summary.json
 
-# 3. 复算系统指标（输出本报告 §6.4）
+# 3. 复算系统指标（需要归档汇总同目录的原始 CSV.gz）
 py -3 edge/edge_node/test/experiments/analyze_metrics.py `
-  --summary edge/edge_node/test/experiments/data/official-validation-r1/summary.json `
-  --out docs/v2-system-metrics.md
+  --summary edge/edge_node/test/experiments/data/official-validation-r1/summary.json
 
-# 4. 复现 B 冻结验证集（24 场景 × 3 策略 = 72 runs）
+# 4. 用当前规划器重跑相同验证场景（24 场景 × 3 策略 = 72 runs）
 py -3 edge/edge_node/test/benchmarks/run_task_recovery.py --split validation `
-  --output-dir edge/edge_node/test/reports/task_recovery/member-b-validation-frozen-r1 `
-  --json docs/member-b-validation-frozen-r1.json
+  --output-dir edge/edge_node/test/reports/task_recovery/validation-current-rerun `
+  --json edge/edge_node/test/reports/task_recovery/validation-current-rerun/summary.json
 
 # 5. 全量边缘测试（依赖 broker）
 py -3 -m pytest edge/edge_node/test -q
 ```
+
+核验 frozen-r1 时，从 `docs/member-b-validation-frozen-r1.json` 的 `summary` 和 `runs[]` 复核 §6.1–§6.3 及 §7.1 的历史 `run_id` 和评分结果。文件 SHA-256 见 `edge/edge_node/test/experiments/data/official-validation-r1/manifest.json` 的 `protocol`（区分检出文件和 Git blob）。§6.4 的逐帧复算需要另行取得 C 侧原始轨迹，已归档指标见 `docs/v2-system-metrics.md`。步骤 4 将新 `run_id` 和当前规划器的结果写入 Git 忽略的独立目录。按场景和策略对照评分结果，frozen-r1 JSON 保留为历史基线。
 
 ## 附：数字复核检查表
 

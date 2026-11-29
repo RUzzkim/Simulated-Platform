@@ -81,6 +81,7 @@ class GracefulExitE2ETest(unittest.TestCase):
                                 client_id=f'graceful-sim-{run_id[:8]}')
         env = os.environ.copy()
         env.update({
+            'PYTHONIOENCODING': 'utf-8',
             'MQTT_BROKER_URL': f'tcp://{BROKER}:{PORT}',
             'EDGE_RUN_ID': run_id,
             'EDGE_SCENARIO_ID': 'ONLINE-GRACEFUL',
