@@ -22,6 +22,9 @@ ros2:
   joint_command_topic: "/simulation/{simulation_id}/joint_command"
   joint_count: 6                # 6 自由度，禁止修改
 
+# 液压机械臂实时演示时可按需启用，DH 线性量单位 m，角量单位 rad。
+# robot_geometry: {preset: hydraulic_arm}
+
 # MQTT 通信（对齐云端 application.yml）
 mqtt:
   broker_url: "tcp://localhost:1883"

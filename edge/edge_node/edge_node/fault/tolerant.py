@@ -25,6 +25,7 @@ from typing import Dict, List, Optional, Set
 
 from edge_node.fault.replanner import TrajectoryReplanner
 from edge_node.fault.recovery import RecoveryDecision, RecoveryPlanner
+from edge_node.fault.kinematics import DHTable
 from edge_node.model.messages import (
     FAULT_COMM_TIMEOUT,
     FAULT_JOINT_LOCKED,
@@ -64,6 +65,7 @@ class FaultTolerantController:
         control_dt: float = 0.01,
         recovery_max_velocity: float = 1.0,
         recovery_max_acceleration: float = 2.0,
+        dh_params_override: DHTable | None = None,
     ):
         self.n_joints = n_joints
         self.torque_overload_scale = float(torque_overload_scale)
@@ -81,6 +83,7 @@ class FaultTolerantController:
                 position_tolerance=recovery_tolerance,
                 max_iterations=recovery_max_iterations,
                 max_deceleration=recovery_max_deceleration,
+                dh_params_override=dh_params_override,
             )
             if self.task_recovery else None
         )
@@ -97,6 +100,7 @@ class FaultTolerantController:
                 n_joints=n_joints,
                 damping=replanning_damping,
                 step_size=replanning_step,
+                dh_params_override=dh_params_override,
             )
 
         # 每关节当前激活的故障类型集合

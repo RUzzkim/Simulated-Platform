@@ -22,6 +22,7 @@ from edge_node.fault.kinematics import (
     compute_jacobian,
     compute_pose,
     dls_inverse,
+    DHTable,
 )
 
 
@@ -44,6 +45,7 @@ class TrajectoryReplanner:
         max_joint_step: float = 0.2,
         joint_limits: Optional[List[List[float]]] = None,
         task_weights: Optional[List[float]] = None,
+        dh_params_override: DHTable | None = None,
     ):
         self.n_joints = n_joints
         self.damping = float(damping)
@@ -51,6 +53,7 @@ class TrajectoryReplanner:
         self.max_joint_step = float(max_joint_step)
         self.joint_limits = joint_limits
         self.task_weights = task_weights or [1.0, 1.0, 1.0, 0.5, 0.5, 0.5]
+        self.dh_params = dh_params_override
 
     def _apply_weights(self, dx: List[float]) -> List[float]:
         return [dx[i] * self.task_weights[i] for i in range(6)]
@@ -79,7 +82,7 @@ class TrajectoryReplanner:
         locked = set(locked_joints or [])
 
         # 1. 当前末端位姿
-        current_pose = compute_pose(q)
+        current_pose = compute_pose(q, dh_params_override=self.dh_params)
 
         # 2. 任务空间误差
         dx = [desired_pose[i] - current_pose[i] for i in range(6)]
@@ -91,7 +94,7 @@ class TrajectoryReplanner:
             return list(q)
 
         # 3. 雅可比
-        J = compute_jacobian(q)
+        J = compute_jacobian(q, dh_params_override=self.dh_params)
 
         # 4. DLS 逆解（锁定关节列被排除）
         dq = dls_inverse(J, dx, damping=self.damping, locked_joints=locked)
@@ -124,7 +127,7 @@ class TrajectoryReplanner:
         :return: 重规划后的关节目标
         """
         # 用原始目标的末端位姿作为期望
-        desired_pose = compute_pose(raw_target_q)
+        desired_pose = compute_pose(raw_target_q, dh_params_override=self.dh_params)
         return self.replan(current_q, desired_pose, locked_joints)
 
     def end_effector_error(
@@ -133,5 +136,5 @@ class TrajectoryReplanner:
         desired_pose: Sequence[float],
     ) -> List[float]:
         """计算当前关节位置到期望位姿的任务空间误差"""
-        current_pose = compute_pose(current_q)
+        current_pose = compute_pose(current_q, dh_params_override=self.dh_params)
         return [desired_pose[i] - current_pose[i] for i in range(6)]

@@ -6,13 +6,18 @@
 """
 from __future__ import annotations
 
+import math
 import os
 import re
 from typing import Any, Dict, Optional
 
 import yaml
 
+from edge_node.fault.kinematics import DHTable, HYDRAULIC_ARM_DH_PARAMS
 from edge_node.model.messages import EdgeConfig
+
+_MAX_SAFE_DH_LENGTH_M = 1e100
+_MAX_SAFE_DH_ANGLE_RAD = 1e6
 
 # 环境变量 → 配置路径的映射
 # 仅覆盖部署时需要按节点差异化的字段，算法参数仍由 YAML 管理
@@ -55,6 +60,7 @@ class ConfigManager:
         self._static: Dict[str, Any] = {}
         self._runtime = EdgeConfig()
         self._path: Optional[str] = None
+        self._dh_params_override: DHTable | None = None
         if config_path:
             self.load_static(config_path)
 
@@ -62,10 +68,67 @@ class ConfigManager:
     def load_static(self, config_path: str) -> None:
         if not os.path.exists(config_path):
             raise FileNotFoundError(f"配置文件不存在: {config_path}")
-        self._path = os.path.abspath(config_path)
         with open(config_path, 'r', encoding='utf-8') as f:
-            self._static = yaml.safe_load(f) or {}
+            settings = yaml.safe_load(f)
+        if settings is None:
+            settings = {}
+        if not isinstance(settings, dict):
+            raise ValueError("edge config must be a mapping")
+        dh_params = self._load_robot_geometry(settings.get('robot_geometry', {}))
+        if dh_params is not None:
+            ros2_settings = settings.get('ros2', {})
+            joint_count = ros2_settings.get('joint_count', 6) if isinstance(ros2_settings, dict) else None
+            if type(joint_count) is not int or joint_count != 6:
+                raise ValueError("robot_geometry override requires ros2.joint_count = 6")
+        self._path = os.path.abspath(config_path)
+        self._static = settings
+        self._dh_params_override = dh_params
         self._apply_env_overrides()
+
+    @staticmethod
+    def _load_robot_geometry(geometry: Any) -> DHTable | None:
+        if not isinstance(geometry, dict) or geometry.keys() - {'preset', 'dh_params'}:
+            raise ValueError("robot_geometry must be a mapping with preset or dh_params")
+        if 'dh_params' not in geometry:
+            preset = geometry.get('preset', 'generic')
+            if preset == 'generic':
+                return None
+            if preset == 'hydraulic_arm':
+                return HYDRAULIC_ARM_DH_PARAMS
+            raise ValueError(f"unknown robot_geometry preset: {preset!r}")
+        if 'preset' in geometry:
+            raise ValueError("robot_geometry.preset and robot_geometry.dh_params are mutually exclusive")
+
+        params = geometry['dh_params']
+        message = "robot_geometry.dh_params must contain six rows of four finite numbers"
+        if not isinstance(params, list) or len(params) != 6:
+            raise ValueError(message)
+        rows = []
+        for row in params:
+            if not isinstance(row, list) or len(row) != 4:
+                raise ValueError(message)
+            if any(type(value) not in (int, float) for value in row):
+                raise ValueError(message)
+            try:
+                theta_offset, d, a, alpha = map(float, row)
+            except OverflowError as error:
+                raise ValueError(message) from error
+            normalized = (theta_offset, d, a, alpha)
+            if not all(map(math.isfinite, normalized)):
+                raise ValueError(message)
+            theta_offset, d, a, alpha = normalized
+            if (
+                abs(d) > _MAX_SAFE_DH_LENGTH_M
+                or abs(a) > _MAX_SAFE_DH_LENGTH_M
+                or abs(theta_offset) > _MAX_SAFE_DH_ANGLE_RAD
+                or abs(alpha) > _MAX_SAFE_DH_ANGLE_RAD
+            ):
+                raise ValueError(
+                    "robot_geometry.dh_params exceeds safe numeric bounds "
+                    "(d/a <= 1e100 m, angles <= 1e6 rad)"
+                )
+            rows.append(normalized)
+        return tuple(rows)
 
     def _apply_env_overrides(self) -> None:
         """用环境变量覆盖静态配置（Docker 部署时按节点差异化配置）"""
@@ -113,6 +176,10 @@ class ConfigManager:
     @property
     def joint_count(self) -> int:
         return self.get('ros2', 'joint_count', default=6)
+
+    @property
+    def dh_params_override(self) -> DHTable | None:
+        return self._dh_params_override
 
     @property
     def state_publish_hz(self) -> float:

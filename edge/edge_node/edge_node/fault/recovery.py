@@ -5,7 +5,7 @@ import math
 from dataclasses import dataclass
 from typing import List, Sequence
 
-from edge_node.fault.kinematics import DH_PARAMS, compute_jacobian, forward_kinematics
+from edge_node.fault.kinematics import DH_PARAMS, DHTable, compute_jacobian, forward_kinematics
 from edge_node.fault.kinematics import compute_pose
 
 POSITION_SCORE_TOLERANCE_M = 0.05
@@ -36,6 +36,7 @@ class RecoveryPlanner:
         max_joint_step: float = 0.12,
         max_deceleration: float = 2.0,
         joint_limits: Sequence[Sequence[float]] | None = None,
+        dh_params_override: DHTable | None = None,
     ) -> None:
         values = (position_tolerance, damping, max_joint_step, max_deceleration)
         if any(value <= 0 for value in values) or max_iterations <= 0:
@@ -45,6 +46,7 @@ class RecoveryPlanner:
         self.damping = float(damping)
         self.max_joint_step = float(max_joint_step)
         self.max_deceleration = float(max_deceleration)
+        self.dh_params = DH_PARAMS if dh_params_override is None else dh_params_override
         self.joint_limits = (
             [list(limit) for limit in joint_limits]
             if joint_limits is not None else [[-math.pi, math.pi] for _ in range(6)]
@@ -54,9 +56,8 @@ class RecoveryPlanner:
         ):
             raise ValueError("joint_limits must contain six increasing min/max pairs")
 
-    @staticmethod
-    def target_pose(target_q: Sequence[float]) -> List[float]:
-        return compute_pose(target_q)
+    def target_pose(self, target_q: Sequence[float]) -> List[float]:
+        return compute_pose(target_q, dh_params_override=self.dh_params)
 
     def plan(
         self,
@@ -79,7 +80,7 @@ class RecoveryPlanner:
         )
         if (
             j0_lower_bound is not None
-            and j0_lower_bound > POSITION_SCORE_TOLERANCE_M
+            and j0_lower_bound > max(POSITION_SCORE_TOLERANCE_M, self.position_tolerance) + 1e-12
         ):
             return RecoveryDecision(
                 "STOP",
@@ -135,37 +136,43 @@ class RecoveryPlanner:
             best_error, total_iterations, j0_lower_bound,
         )
 
-    @staticmethod
     def _locked_j0_position_error_lower_bound(
-        target_position: Sequence[float], locked_angle: float, locked: set[int]
+        self, target_position: Sequence[float], locked_angle: float, locked: set[int]
     ) -> float | None:
         if locked != {0}:
             return None
-        if abs(DH_PARAMS[0][0]) > 1e-12:
+        dh_params = self.dh_params
+        if len(dh_params) != 6 or len(target_position) != 3:
             return None
 
         expected_alpha = (math.pi / 2.0, 0.0, 0.0, math.pi / 2.0)
         if any(
-            not math.isclose(DH_PARAMS[index][3], expected, abs_tol=1e-12)
+            dh_params[index][3] != expected
             for index, expected in enumerate(expected_alpha)
         ):
             return None
-        if any(abs(DH_PARAMS[index][0]) > 1e-12 for index in range(6)):
-            return None
-        if any(abs(DH_PARAMS[index][1]) > 1e-12 for index in (1, 2, 3)):
-            return None
-        if any(abs(DH_PARAMS[index][2]) > 1e-12 for index in (3, 4, 5)):
+        if any(dh_params[index][2] != 0.0 for index in (3, 4, 5)):
             return None
 
         x, y, _ = target_position
-        base_angle = locked_angle + DH_PARAMS[0][0]
-        tangential_distance = abs(
-            -math.sin(base_angle) * x + math.cos(base_angle) * y
-        )
-        return max(0.0, tangential_distance - abs(DH_PARAMS[5][1]))
+        base_angle = locked_angle + dh_params[0][0]
+        if not math.isfinite(base_angle):
+            return None
+        tangential_coordinate = -math.sin(base_angle) * x + math.cos(base_angle) * y
+        slab_center = -sum(dh_params[index][1] for index in (1, 2, 3))
+        wrist_radius = abs(dh_params[5][1])
+        geometry_scale = sum(abs(row[1]) + abs(row[2]) for row in dh_params)
+        projection_scale = max(abs(x), abs(y), abs(slab_center), wrist_radius, geometry_scale)
+        projection_distance = abs(tangential_coordinate - slab_center)
+        if not all(map(math.isfinite, (
+            tangential_coordinate, slab_center, geometry_scale, projection_scale, projection_distance,
+        ))):
+            return None
+        roundoff_margin = 64.0 * math.ulp(projection_scale)
+        return max(0.0, projection_distance - wrist_radius - roundoff_margin)
 
     def _search_from_seed(self, q_candidate, target_position, locked, damping):
-        jacobian = compute_jacobian(q_candidate)[:3]
+        jacobian = compute_jacobian(q_candidate, dh_params_override=self.dh_params)[:3]
         error = self._position_error_vector(q_candidate, target_position)
         delta = self._solve_step(jacobian, error, locked, damping)
         largest_step = max((abs(value) for value in delta), default=0.0)
@@ -197,9 +204,8 @@ class RecoveryPlanner:
             raise ValueError(f"{name} must contain {length} finite values")
         return result
 
-    @staticmethod
-    def _position_error_vector(q: Sequence[float], target: Sequence[float]) -> List[float]:
-        position, _ = forward_kinematics(q)
+    def _position_error_vector(self, q: Sequence[float], target: Sequence[float]) -> List[float]:
+        position, _ = forward_kinematics(q, dh_params_override=self.dh_params)
         return [target[index] - position[index] for index in range(3)]
 
     def _position_error(self, q: Sequence[float], target: Sequence[float]) -> float:
