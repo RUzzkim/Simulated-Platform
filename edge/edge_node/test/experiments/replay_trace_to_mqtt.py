@@ -9,6 +9,7 @@ import csv
 import gzip
 import hashlib
 import json
+import re
 import ssl
 import time
 from pathlib import Path
@@ -16,6 +17,9 @@ from pathlib import Path
 import paho.mqtt.client as mqtt
 
 ALGORITHM_VERSIONS = {'off': 'v0.0.0', 'v1': 'v1.0.0', 'v2': 'v2.0.0'}
+CONTRACT_SCENARIO_RE = re.compile(
+    r'^((?:(?:DEVELOPMENT|EXPLORATORY|VALIDATION)-)?LOCK-J[0-5]#s[1-3]T[1-2])(?:#(.+))?$'
+)
 
 
 def load_rows(path):
@@ -55,6 +59,25 @@ def decision_reason(rows, action):
     return 'TARGET_REACHED' if action == 'RECOVER' else ('NO_FEASIBLE_PLAN' if action == 'STOP' else None)
 
 
+def normalize_scenario_fields(run, summary):
+    raw_scenario = run['scenario']
+    description = run['description']
+    match = CONTRACT_SCENARIO_RE.match(raw_scenario)
+    if match and match.group(2):
+        scenario_id = match.group(1)
+        suffix = match.group(2)
+        description = f'{description} [{suffix}]'
+    else:
+        scenario_id = raw_scenario
+    split = (
+        run.get('split')
+        or (summary.get('meta') or {}).get('split')
+        or (summary.get('configuration') or {}).get('split')
+        or 'validation'
+    )
+    return scenario_id, split, description
+
+
 def build_run(summary, run, trace_path, started_at_ms, simulation_id, robot_id):
     rows = load_rows(trace_path)
     if not run.get('fault_injected'):
@@ -68,6 +91,12 @@ def build_run(summary, run, trace_path, started_at_ms, simulation_id, robot_id):
     reach_status, reach_reason = reachability(action, reason)
     latency = run.get('fault_detection_latency_ms')
     fault_onset = run['fault_onset_s']
+    scenario_id, split, description = normalize_scenario_fields(run, summary)
+    source_sha256 = (
+        (summary.get('meta') or {}).get('source_sha256')
+        or summary.get('source_sha256')
+        or {}
+    )
     return {
         'contract_version': '2.0.0',
         'run_id': run['run_id'],
@@ -81,11 +110,11 @@ def build_run(summary, run, trace_path, started_at_ms, simulation_id, robot_id):
             'duration_s': 8.0,
         },
         'scenario': {
-            'scenario_id': run['scenario'],
-            'split': 'validation',
+            'scenario_id': scenario_id,
+            'split': split,
             'seed': run['seed'],
             'task_goal_rad': run['task_goal_rad'],
-            'description': run['description'],
+            'description': description,
         },
         'fault': {
             'type': 'JOINT_LOCKED',
@@ -122,7 +151,7 @@ def build_run(summary, run, trace_path, started_at_ms, simulation_id, robot_id):
             'frame_count': len(rows),
             'sample_rate_hz': 100,
         },
-        'source_sha256': summary['meta'].get('source_sha256', {}),
+        'source_sha256': source_sha256,
     }
 
 
@@ -175,9 +204,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('trace')
     ap.add_argument('--broker', default='ssl://127.0.0.1:8884')
-    ap.add_argument('--ca', required=True)
-    ap.add_argument('--cert', required=True)
-    ap.add_argument('--key', required=True)
+    ap.add_argument('--ca')
+    ap.add_argument('--cert')
+    ap.add_argument('--key')
     ap.add_argument('--topic', help='遥测主题，默认 simulation/{simulationId}/state（云端订阅 /state，不订阅 sim_state）')
     ap.add_argument('--rate', type=float, default=100.0)
     ap.add_argument('--summary', help='官方实验 summary.json；提供后先发布 Run 与事件')
@@ -207,11 +236,14 @@ def main():
     secure = args.broker.startswith(('ssl://', 'mqtts://', 'tls://'))
     client = mqtt.Client(client_id='v2-trace-replay', protocol=mqtt.MQTTv311)
     if secure:
+        if not (args.ca and args.cert and args.key):
+            raise SystemExit('TLS broker 需要同时指定 --ca、--cert 和 --key')
         ctx = ssl.create_default_context(cafile=args.ca)
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ctx.load_cert_chain(args.cert, args.key)
         client.tls_set_context(ctx)
-    client.connect(host, int(port or 8884), keepalive=60)
+    default_port = 8884 if secure else 1883
+    client.connect(host, int(port or default_port), keepalive=60)
     client.loop_start()
 
     if run is not None:

@@ -6,9 +6,11 @@
   - DLS 逆运动学（无锁定 / 关节锁定）
   - 重规划器：末端误差收敛、锁定关节保持、关节限位
 """
-import math
 import os
 import sys
+import math
+
+import pytest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
@@ -21,6 +23,26 @@ from edge_node.fault.kinematics import (
 from edge_node.fault.replanner import TrajectoryReplanner
 
 
+def test_fk_override_requires_six_joint_angles():
+    dh_params = ((0.0, 0.0, 1.0, 0.0),) * 6
+
+    with pytest.raises(ValueError, match="six values"):
+        forward_kinematics([0.0] * 5, dh_params_override=dh_params)
+
+
+def test_custom_dh_offset_is_applied_in_fk_pose_and_jacobian_samples():
+    dh_params = ((math.pi / 2, 0.0, 2.0, 0.0),) + ((0.0, 0.0, 0.0, 0.0),) * 5
+    angles = [0.0] * 6
+    position, orientation = forward_kinematics(angles, dh_params_override=dh_params)
+    assert position == pytest.approx([0.0, 2.0, 0.0])
+    assert orientation[0] == pytest.approx([0.0, -1.0, 0.0])
+    assert compute_pose(angles, dh_params_override=dh_params) == pytest.approx(
+        [0.0, 2.0, 0.0, 0.0, 0.0, math.pi / 2]
+    )
+    jacobian = compute_jacobian(angles, 1e-7, dh_params_override=dh_params)
+    assert jacobian[0] == pytest.approx([-2.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    assert jacobian[1] == pytest.approx([0.0] * 6, abs=2e-7)
+    assert jacobian[5] == pytest.approx([1.0] * 6)
 def approx(a, b, eps=1e-6):
     return abs(a - b) < eps
 

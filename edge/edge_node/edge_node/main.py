@@ -165,6 +165,7 @@ def main(args=None):
             control_dt=cfg.control_dt,
             recovery_max_velocity=cfg.ft_recovery_max_velocity,
             recovery_max_acceleration=cfg.ft_recovery_max_acceleration,
+            dh_params_override=cfg.dh_params_override,
         )
         logger.info("容错控制已启用 (torque_scale=%.2f vel_clamp=%.3f active_replan=%s task_recovery=%s)",
                     cfg.ft_torque_overload_scale, cfg.ft_velocity_clamp,

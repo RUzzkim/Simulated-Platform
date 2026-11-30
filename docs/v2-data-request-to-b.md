@@ -60,15 +60,14 @@ C 侧收到后按以下条件验收：
 
 ## 6. 已发现的数据口径问题（2026-11-28 入库核对）
 
-C 侧将 72 条 validation Run 入库并核对后发现：**`fault_onset_s` 与 `seed` 完全混淆**。
+C 侧核对 72 条 validation Run 后确认，frozen-r1 的 `fault_onset_s` 与 `seed` 一一对应。`scenarios.py` 按 `seed = 300 + onset_index` 为 `s1/s2/s3` 生成确定性的注入档位编号。
 
 | fault_onset_s | 0.4 | 0.8 | 1.2 |
 |---|---|---|---|
 | 对应 seed | 300 | 301 | 302 |
 
 - 交叉表只有 0.4↔300、0.8↔301、1.2↔302 三种组合，各 24 条，无其他组合。
-- 即：不存在同一（关节 × 注入时刻 × 任务）在不同种子下的独立重复；「3 种子」与「3 注入时刻」共线，方差无法分离。
-- 影响：报告中不能声称「24 场景 × 3 种子独立重复」；按组统计自洽，但种子维度不能作为独立方差来源解读。
-- 请 B 确认：这是有意设计（s1/s2/s3 本就表示种子，注入时刻另行固定/未独立扫描），还是实验脚本的疏漏？若为后者，是否需要补跑去混淆的批次。
+- frozen-r1 无随机传感器噪声。`seed` 与 `fault_onset_s` 共线，按 `seed` 分组等同于按注入时刻分组。
+- r2 含噪复核给每个注入场景额外交叉三个独立的传感器力矩噪声种子 `noise_seed`（42、43、44，`σ = 1.5 N·m`）。24 场景 × 3 噪声种子 × 3 策略共计 216 次故障运行和 216 次配对无故障对照。详见 `docs/member-b-all-joints-repeat-validation-r2.md` 和 `docs/experiments/member-b-all-joints-noise-geometry-guard-r2/manifest.json`。
 
-C 侧在 `docs/v2-strategy-comparison.md` §0 已注明该局限，不会在结论中掩盖。
+C 侧的 frozen-r1 对照分析记录见 `docs/v2-strategy-comparison.md` §0。

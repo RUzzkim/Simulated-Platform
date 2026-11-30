@@ -3,8 +3,13 @@ import math
 import sys
 import os
 
+import pytest
+
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
+from edge_node import main as edge_main
+from edge_node.config.config_manager import ConfigManager
+from edge_node.fault.kinematics import forward_kinematics
 from edge_node.fault.tolerant import FaultTolerantController
 from edge_node.model.messages import (
     FAULT_COMM_TIMEOUT,
@@ -77,6 +82,55 @@ def test_joint_locked_active_replanning():
     assert abs(out[2] - 0.5) < 1e-9
     # 健康关节被重规划（不等于原始目标）
     assert out[0] != 1.0 or out[1] != 1.0 or out[3] != 1.0
+
+
+@pytest.mark.parametrize("task_recovery", [False, True])
+def test_edge_startup_passes_hydraulic_geometry_to_each_control_path(tmp_path, monkeypatch, task_recovery):
+    config = tmp_path / "edge.yaml"
+    config.write_text(
+        "robot_geometry: {preset: hydraulic_arm}\n"
+        "fault_tolerance:\n"
+        "  enabled: true\n"
+        "  active_replanning: true\n"
+        f"  task_recovery: {str(task_recovery).lower()}\n",
+        encoding="utf-8",
+    )
+    for key in ("TASK_RECOVERY_ENABLED", "FAULT_TOLERANCE_ENABLED", "ACTIVE_REPLANNING"):
+        monkeypatch.delenv(key, raising=False)
+
+    class ControllerReady(Exception):
+        pass
+
+    def capture_controller(**kwargs):
+        raise ControllerReady(FaultTolerantController(**kwargs))
+
+    monkeypatch.setattr(edge_main, "FaultTolerantController", capture_controller)
+    monkeypatch.setattr(edge_main.signal, "signal", lambda *_args: None)
+    with pytest.raises(ControllerReady) as ready:
+        edge_main.main(["--config", str(config)])
+    controller = ready.value.args[0]
+
+    current = [0.0, -0.4, 0.5, 0.1, -0.2, 0.0]
+    goal = [0.0, -0.24, 0.31, 0.12, -0.4, 0.14]
+    controller.update_fault(_evt(FAULT_JOINT_LOCKED, 0))
+    command = controller.compensate(_state(current), goal)
+
+    assert command[0] == current[0]
+    if task_recovery:
+        decision = controller.last_recovery_decision
+        assert (decision.action, decision.reason) == ("RECOVER", "TARGET_REACHED")
+        assert decision.iterations > 0
+        assert decision.position_error_lower_bound == 0.0
+        dh_params = ConfigManager(str(config)).dh_params_override
+        position, _ = forward_kinematics(decision.target_q, dh_params_override=dh_params)
+        goal_position = [0.9651597744503458, -0.1936848795202305, 0.09850657751328118]
+        assert math.dist(position, goal_position) == pytest.approx(decision.position_error)
+        assert decision.position_error <= 0.02
+    else:
+        # DLS step computed from the URDF pose and its finite-difference Jacobian.
+        assert command == pytest.approx([
+            0.0, -0.3271116439, 0.4236447745, 0.0998414375, -0.2511325794, 0.0351643159,
+        ], abs=1e-8)
 
 
 def test_v2_task_recovery_replans_reachable_target_after_lock():

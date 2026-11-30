@@ -30,9 +30,21 @@ python edge/edge_node/test/benchmarks/run_task_recovery.py --split exploratory -
 
 ## 方法和判据
 
+边端启动默认使用通用 6R 标准 DH 几何，历史离线基准也继续使用此默认模型。可在 `edge/edge_node/config/edge_config.yaml` 的根级别增加 `robot_geometry: {preset: hydraulic_arm}` 一行，为实时仿真演示启用液压机械臂几何；这里 `[theta_offset, d, a, alpha]` 的线性量用 m、角量用 rad。该预设取自 `sim/hydraulic-arm/python_twin/hydraulic_arm_twin.py` 的 `PARAMS['dh']`，并与 `sim/gazebo_arm/urdf/hydraulic_arm.urdf` 的 `base_link` 至 `link_6` 链逐姿态核对。预设也可换成 `robot_geometry: {dh_params: [[theta_offset, d, a, alpha], ...]}`，其中须恰有六行且每行四个有限数字，两种选择不能同时设置。末端为 `link_6`，不含工具或夹爪偏置。此验证覆盖 Python 边端和纯 Python 仿真运动学，不代表已验证真实硬件、ROS 2 或 Gazebo 运行部署。
+
+自定义 DH 表中的 `d`、`a` 绝对值上限为 `1e100 m`，角度绝对值上限为 `1e6 rad`，以限制雅可比和阻尼求解的浮点运算范围。
+
+配置示例
+
+~~~yaml
+robot_geometry: {preset: hydraulic_arm}
+~~~
+
+J0 锁定的几何下界仅在对应的 DH 结构被严格证明时用于提前判停，其余几何继续数值搜索。此下界不包含工具或夹爪偏置。
+
 4 个故障关节 × 3 个注入时刻 × 2 个点到点任务，共 24 个场景。开发集在 0.30、0.45、0.60 秒注入，冻结验证集在 0.40、0.80、1.20 秒注入。每个场景用同一六轴 Python plant 和位置伺服，容错关闭、V1、V2 三种策略各运行一次。每次仿真 8 秒，步长 0.01 秒。关节编号从 0 起。
 
-检测器确认卡滞后，V2 固定故障关节，以原任务终点的三维位置为目标，对健康关节做带限位的阻尼最小二乘搜索。先从当前关节位置搜索，必要时从满足锁定约束的原任务关节目标再试一次。规划位置误差容差为 0.02 m。对满足当前 DH 几何证明前提的 J0 锁定工况，规划器先计算末端位置误差下界，若严格大于 0.050 m 评分容差，则记录 `GEOMETRICALLY_UNREACHABLE` 并按关节速度生成制动目标；其他工况继续数值搜索。搜索失败记录 `NO_FEASIBLE_PLAN`，该数值搜索结果本身不证明几何不可达。
+检测器确认卡滞后，V2 固定故障关节，以原任务终点的三维位置为目标，对健康关节做带限位的阻尼最小二乘搜索。先从当前关节位置搜索，必要时从满足锁定约束的原任务关节目标再试一次。规划位置误差容差为 0.02 m。对满足当前 DH 几何证明前提的 J0 锁定工况，规划器先计算末端位置误差下界，若该值严格大于 0.050 m 评分容差和规划器接受容差两者的较大值，则记录 `GEOMETRICALLY_UNREACHABLE` 并按关节速度生成制动目标；其他工况继续数值搜索。搜索失败记录 `NO_FEASIBLE_PLAN`，该数值搜索结果本身不证明几何不可达。
 
 | 当前仿真评分判据 | 计算方法 |
 |---|---|
