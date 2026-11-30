@@ -27,6 +27,10 @@ COPY launch/   /opt/sim_ws/src/gazebo_arm/launch/
 COPY urdf/     /opt/sim_ws/src/gazebo_arm/urdf/
 COPY rviz/     /opt/sim_ws/src/gazebo_arm/rviz/
 COPY resource/ /opt/sim_ws/src/gazebo_arm/resource/
+# setup.py 的 data_files 声明了 meshes/scenarios/worlds，镜像内缺目录会导致安装后资源为空
+COPY meshes/    /opt/sim_ws/src/gazebo_arm/meshes/
+COPY scenarios/ /opt/sim_ws/src/gazebo_arm/scenarios/
+COPY worlds/    /opt/sim_ws/src/gazebo_arm/worlds/
 COPY package.xml setup.py setup.cfg /opt/sim_ws/src/gazebo_arm/
 
 RUN /bin/bash -c "source /opt/ros/humble/setup.bash && \
