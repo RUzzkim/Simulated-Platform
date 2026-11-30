@@ -88,6 +88,7 @@ C-01 Docker 链路、C-03 MQTT、C-04 `run_id` 贯通、C-05 事件贯通、C-06
 | G-10 | ✅ 完成 | 新增 `.github/workflows/ci.yml`：backend（JDK 21 + `mvn -B test`）、edge（Python 3.12 + pytest，排除依赖真实 broker 的 `test_status_e2e` / `test_graceful_exit_e2e`）、frontend（Node 22 + `npm ci` + `vitest run`）三 job 并行，push `develop`/`develop-C` 与对 `develop` 的 PR 触发。首轮 CI：后端/边端通过，前端在 Node 20 失败（jsdom 31 要求 node `^22.14.0 || >=24`，undici 在 Node 20 下崩）；改用 Node 22 后 Docker 复现前端 11 passed。本地复跑：后端 8/8、边端 162 passed + 26 subtests；YAML 解析校验通过 |
 | G-11 | ✅ 完成 | `requirements-dev.txt` 增加 `amqtt>=0.11`；CI 边端 job 先 `python -B test/start_mqtt_broker.py` 起本地 broker 再跑全量 pytest，不再排除两条 e2e。本地实测：起 amqtt 0.12.1 后 164 例（162 + 2 e2e）全过 |
 | G-12 | ✅ 完成 | 实时 Run 处理管线累计 `max_joint_speed_rad_s`/`max_joint_torque_nm`，确认卡滞故障后累计 `task.peak_fault_joint_torque_nm`；`scenario.task_goal_rad` 改为实际任务目标（无目标时回退全 0）。补齐 `note_fault_timing` 对空值关节的容错。契约 2.0.0 不变（上述字段 schema 允许 number/null） |
+| G-13 | ✅ 完成（2026-11-30） | 合并 A 侧仿真代码后重建镜像复验 ROS 2 桌面栈：`Dockerfile` 补 `meshes/scenarios/worlds`；`docker-compose.desktop.yml` 的 `ros2-mosquitto` 补 `restart: unless-stopped`（否则引擎重启后边端因 broker 不在崩溃重启）。复验 Run `78d672879a604f44be459346721517a2`：`plant=ros2-gazebo`、`FAULT JOINT_LOCKED joint=1`、`detection_latency_ms=39`、`peak_fault_joint_torque_nm=12.5`；`4ec171dc11f743ccb2957467eeed306c`（IN_PROGRESS）`max_joint_torque_nm=7.515`。独立桌面栈无云目标，样本窗内无 DECISION 事件 |
 
 剩余：C-17（报告已定稿，PPT 待生成）；外部：C-02 冻结判据配对对照、C-16 录屏、B 确认 seed/onset 混淆。PR #2 已合并，`develop-C` 已对齐 `origin/develop` 基线。
 

@@ -22,6 +22,7 @@ V2.0 的核心定量实验仍采用 **Python plant + 边缘算法离线基准**�
 - 2026-11-28 Docker Desktop 补充验证：`sim_end`、`edge_node`、`ros2-mosquitto` 通过自定义 bridge 网络和共享 IPC 运行，`/simulation/SIM_001/joint_states` 实测约 100 Hz；Run `becf86faf85f4213afee3ce480c16f59` 的 `simulation.plant` 为 `ros2-gazebo`。
 - 同一 Run 上报 `FAULT JOINT_LOCKED joint_index=1` 和 `DECISION RECOVER/TARGET_REACHED`；两次任务目标的规划误差日志分别为 0.0130 m、0.0031 m。决策事件的 `joint_index` 已修复为与故障事件一致的 1（修复前因遍历全部关节键而恒为 0，Run `526be5663be54fd3a141e57ac7a8edf4` 复测通过）。
 - 实时 Run 的检测延迟与最终误差已补齐：Run `174e1b249e324f4aaf523fefe1c7a004` 在边端在线期间经历注入（仿真端配置 15.0 s），`fault.injected_at_s=11.968`、`detected_at_s=12.109`、`detection_latency_ms=141`，注入时刻估计与仿真端配置偏差约 24 ms；停机 Run 的 `task.final_ee_error_m=0.6118`（下发远端目标后 3 s 停止）。`injected_at_s` 取「首帧出现该关节卡滞特征（速度≈0 且力矩≥10 N·m）」的观测时刻，非仿真端配置值。`recovery_time_s`、`stop_time_s` 仍为空，尚未按冻结判据完成配对对照。
+- 2026-11-30 合并 A 侧仿真代码后重建镜像复验：修复 `sim/gazebo_arm/Dockerfile` 未打包 `meshes/scenarios/worlds`，以及桌面版 compose 的 broker 未设 `restart` 导致 Docker 引擎重启后边端因 broker 不在而崩溃重启。复验栈稳定运行，Run `78d672879a604f44be459346721517a2` 上报 `plant=ros2-gazebo`、`FAULT JOINT_LOCKED joint_index=1`、`detection_latency_ms=39`、`peak_fault_joint_torque_nm=12.5`；Run `4ec171dc11f743ccb2957467eeed306c`（`IN_PROGRESS`）带真实 `max_joint_torque_nm=7.515`，说明峰值指标已生效。独立桌面栈无云端目标指令，样本窗内未产生 `DECISION` 事件。
 
 ## 3. 降级理由
 
@@ -111,3 +112,4 @@ py edge/edge_node/test/experiments/replay_trace_to_mqtt.py <trace.csv.gz> `
 |---|---|
 | 2026-11-26 | 首次冻结 ROS 2 降级理由、适用范围与验收映射 |
 | 2026-11-28 | 补充 Docker Desktop ROS 2 单场景链路与 Run 证据，并补齐实时 Run 的检测延迟与末端误差字段；冻结对照未完成，不合并定量统计 |
+| 2026-11-30 | 合并 A 侧仿真代码后重建镜像复验；补齐镜像资源与桌面 compose 的 broker 重启策略，记录实时 Run 峰值指标证据 |

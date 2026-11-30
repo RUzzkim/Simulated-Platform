@@ -17,6 +17,8 @@ services:
     image: eclipse-mosquitto:2
     container_name: ros2-mosquitto
     networks: [rosnet]
+    # 与端/边一致：docker 引擎重启后随栈一起拉起，否则边端会因 broker 不在而崩溃重启
+    restart: unless-stopped
     command: sh -c 'printf "listener 1883\nallow_anonymous true\n" > /mosquitto/config/local.conf && mosquitto -c /mosquitto/config/local.conf'
     logging: { driver: json-file, options: { max-size: "5m", max-file: "2" } }
 
